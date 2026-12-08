@@ -1,9 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-  <title>Ingeniería Y — Las ideas no tienen límites</title>
+  <title>Ingeniería y + — Las ideas no tienen límites</title>
   <defs><clipPath id="panel"><rect x="820" y="48" width="332" height="534" rx="12"/></clipPath></defs>
   <rect width="1200" height="630" fill="#001233"/>
   <g font-family="Arial, sans-serif">
-    <text x="62" y="102" font-size="42" font-weight="700" fill="#f4f8fc">ingeniería<tspan fill="#89C2D9">y</tspan></text>
+    <text x="62" y="102" font-size="42" font-weight="700" fill="#f4f8fc">Ingeniería</text>
+    <text x="273" y="102" font-size="37" font-style="italic" font-weight="700" fill="#89C2D9">y</text>
+    <rect x="307" y="70" width="39" height="39" rx="10" fill="#89C2D9"/>
+    <path d="M326.5 78v23M315 89.5h23" stroke="#001233" stroke-width="5" stroke-linecap="round"/>
     <rect x="64" y="163" width="9" height="9" fill="#89C2D9"/>
     <text x="89" y="173" font-size="15" letter-spacing="2" fill="#A9D6E5">UNA REVISTA. MUCHAS PERSPECTIVAS.</text>
     <text x="58" y="301" font-size="94" font-weight="700" letter-spacing="-4" fill="#f4f8fc">Las ideas</text>

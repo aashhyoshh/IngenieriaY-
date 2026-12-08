@@ -153,20 +153,80 @@ header {
   letter-spacing: -1.8px;
   white-space: nowrap;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
 }
-.brand span {
-  font-size: 42px;
-  line-height: 0.8;
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  white-space: nowrap;
+  line-height: 1;
+}
+.brand-word {
+  color: inherit;
+}
+.brand-conjunction {
   color: var(--accent);
-  margin-left: 2px;
+  font-size: 0.88em;
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: -0.06em;
+  margin-left: -0.12em;
 }
-.brand i {
-  font-size: 10px;
-  font-style: normal;
-  align-self: flex-start;
-  margin: 5px 0 0 5px;
+.brand-symbol {
+  display: inline-grid;
+  place-items: center;
+  width: 0.98em;
+  height: 0.98em;
+  border-radius: 0.28em;
+  background: var(--accent);
+  color: var(--deep-950);
+  font-size: 0.66em;
+  font-weight: 800;
+  line-height: 1;
   letter-spacing: 0;
+  margin-left: 0.04em;
+  box-shadow: 0 0 0 1px #89c2d94d;
+}
+.art-brand {
+  font-size: 10px;
+  vertical-align: middle;
+}
+.art-brand .brand-symbol {
+  width: 0.9em;
+  height: 0.9em;
+  font-size: 0.6em;
+}
+.paper-sheet .paper-brand {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.8px;
+}
+.paper-sheet .brand-symbol {
+  width: 1.05em;
+  height: 1.05em;
+}
+.heading-brand {
+  font-size: 0.73em;
+  vertical-align: 0.04em;
+  letter-spacing: -0.045em;
+}
+.footer-brand-inline {
+  font-size: 1em;
+  vertical-align: -0.08em;
+  letter-spacing: -0.04em;
+}
+.footer-brand-inline .brand-symbol {
+  width: 0.82em;
+  height: 0.82em;
+  font-size: 0.62em;
+  background: var(--coastal-200);
+}
+.footer-brand-inline .brand-conjunction {
+  font-size: 0.82em;
+}
+.footer-brand-inline .brand-word {
+  color: var(--slate-400);
 }
 nav {
   display: flex;
@@ -340,6 +400,26 @@ nav a.active:after {
   transform: rotate(-11deg);
   letter-spacing: -50px;
   z-index: 1;
+}
+.giant-plus {
+  position: absolute;
+  z-index: 3;
+  top: 16%;
+  right: 11%;
+  width: clamp(62px, 7.2vw, 92px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 1px solid #001233;
+  border-radius: 22px;
+  background: var(--coastal-200);
+  color: var(--deep-950);
+  font-family: "Manrope", sans-serif;
+  font-size: clamp(38px, 4.3vw, 54px);
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 7px 7px 0 #00123330;
+  transform: rotate(9deg);
 }
 .orbit {
   position: absolute;
@@ -1339,10 +1419,7 @@ label:not(.search):not(.upload-zone) {
     gap: 15px;
   }
   .brand {
-    font-size: 23px;
-  }
-  .brand span {
-    font-size: 35px;
+    font-size: 21px;
   }
   .account {
     margin-left: auto;

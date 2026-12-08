@@ -1,4 +1,4 @@
-# Ingeniería Y
+# Ingeniería y +
 
 Plataforma editorial en React, Vite y React Router. Diseño adaptable en español, catálogo inicialmente vacío y lector PDF con PDF.js cargado bajo demanda. No contiene revistas publicadas ni una base de datos.
 

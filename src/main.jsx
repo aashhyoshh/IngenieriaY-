@@ -57,6 +57,19 @@ const topics = [
   ["Ciencia", FlaskConical, "Preguntas que abren caminos."],
   ["Diseño e innovación", Layers, "Otra forma de ver las cosas."],
 ];
+function BrandLockup({ className = "" }) {
+  return (
+    <span
+      className={`brand-lockup ${className}`.trim()}
+      role="img"
+      aria-label="Ingeniería y +"
+    >
+      <span className="brand-word">Ingeniería</span>
+      <span className="brand-conjunction">y</span>
+      <span className="brand-symbol">+</span>
+    </span>
+  );
+}
 function useStored(key, initial) {
   const [v, s] = useState(() => {
     try {
@@ -133,8 +146,8 @@ function Header() {
         Saltar al contenido
       </a>
       <header>
-        <Link to="/" className="brand" aria-label="Ingeniería Y, inicio">
-          ingeniería<span>y</span>
+        <Link to="/" className="brand" aria-label="Ingeniería y +, inicio">
+          <BrandLockup />
         </Link>
         <nav
           aria-label="Navegación principal"
@@ -207,7 +220,8 @@ function Home() {
         </div>
         <div
           className="hero-art"
-          aria-label="Composición editorial abstracta con una letra Y y órbitas"
+          role="img"
+          aria-label="Composición editorial de Ingeniería y + con una y, un signo más y órbitas"
         >
           <div className="art-top">
             <span>
@@ -216,14 +230,17 @@ function Home() {
               CONSTANTE MOVIMIENTO.
             </span>
             <span>
-              INGENIERÍA
-              <br />+ TODO LO DEMÁS
+              <BrandLockup className="art-brand" />
+              <br />TODO LO DEMÁS
             </span>
           </div>
           <div className="orbit orbit-one" />
           <div className="orbit orbit-two" />
           <div className="orbit orbit-three" />
           <div className="giant-y">y</div>
+          <div className="giant-plus" aria-hidden="true">
+            +
+          </div>
           <div className="art-sticker">
             EL FUTURO
             <br />
@@ -259,9 +276,7 @@ function Home() {
         <div className="launch-panel">
           <div className="launch-visual">
             <div className="paper-sheet">
-              <span>
-                ingeniería<strong>y</strong>
-              </span>
+              <BrandLockup className="paper-brand" />
               <div className="paper-lines" />
               <b>
                 TODO
@@ -821,7 +836,8 @@ function ScrollReset() {
       "/admin": "Estudio editorial",
       "/lector": "Lector",
     };
-    document.title = (names[pathname] || "Ingeniería Y") + " — Ingeniería Y";
+    document.title =
+      (names[pathname] || "Ingeniería y +") + " — Ingeniería y +";
   }, [pathname]);
   return null;
 }
@@ -1205,7 +1221,7 @@ function About() {
         label="SOBRE EL PROYECTO"
         title={
           <>
-            Ingeniería.
+            <BrandLockup className="heading-brand" />
             <br />Y todo lo que <em>conecta.</em>
           </>
         }
@@ -1226,7 +1242,7 @@ function About() {
           <div className="eyebrow">NUESTRA RAZÓN DE SER</div>
           <h2>Una mirada abierta.</h2>
           <p>
-            Ingeniería Y es un proyecto editorial para explorar la relación
+            Ingeniería y + es un proyecto editorial para explorar la relación
             entre ingeniería, ciencia, tecnología y creatividad. Un lugar donde
             una pregunta puede convertirse en el inicio de algo nuevo.
           </p>
@@ -1285,8 +1301,8 @@ function Footer() {
     <footer className="shell">
       <div className="footer-top">
         <div>
-          <Link to="/" className="brand">
-            ingeniería<span>y</span>
+          <Link to="/" className="brand" aria-label="Ingeniería y +, inicio">
+            <BrandLockup />
           </Link>
           <p>
             Para quienes nunca dejan
@@ -1314,7 +1330,8 @@ function Footer() {
       </div>
       <div className="footer-bottom">
         <span>
-          © {new Date().getFullYear()} Ingeniería Y. Todos los derechos
+          © {new Date().getFullYear()} {" "}
+          <BrandLockup className="footer-brand-inline" />. Todos los derechos
           reservados.
         </span>
         <span>HECHO DE IDEAS. CONECTADO POR PERSONAS.</span>
