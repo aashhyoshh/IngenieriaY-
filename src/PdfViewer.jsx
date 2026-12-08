@@ -8,18 +8,16 @@ import {
   Maximize,
   Moon,
   Sun,
-  Bookmark,
-  Check,
+  Heart,
 } from "lucide-react";
 GlobalWorkerOptions.workerSrc = workerUrl;
-export default function PdfViewer({ draft }) {
+export default function PdfViewer({ draft, isLiked = false, onLike, canLike = false }) {
   const [pdf, setPdf] = useState(null),
     [page, setPage] = useState(1),
     [zoom, setZoom] = useState(1),
     [night, setNight] = useState(true),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(true),
-    [saved, setSaved] = useState(false);
+    [busy, setBusy] = useState(true);
   const canvas = useRef(null),
     host = useRef(null),
     [width, setWidth] = useState(800);
@@ -98,18 +96,19 @@ export default function PdfViewer({ draft }) {
   return (
     <div className={"pdf-viewer " + (night ? "night" : "")}>
       <div className="reader-notice">
-        Borrador local · No publicado ·{" "}
+        {draft.status === "published" ? "Edición publicada" : "Vista previa editorial"} ·{" "}
         {pdf
           ? pdf.numPages + (pdf.numPages === 1 ? " página" : " páginas")
           : "Preparando documento"}{" "}
-        · Disponible durante esta sesión
+        · Lectura protegida
       </div>
       <div className="pdf-actions">
         <span>{draft.topic}</span>
-        <button className="text-link" onClick={() => setSaved(!saved)}>
-          {saved ? <Check size={17} /> : <Bookmark size={17} />}{" "}
-          {saved ? "Marcado en esta sesión" : "Marcar lectura"}
-        </button>
+        {canLike && (
+          <button className="text-link" onClick={onLike}>
+            <Heart size={17} fill={isLiked ? "currentColor" : "none"} /> {isLiked ? "Te gusta" : "Me gusta"}
+          </button>
+        )}
         <button
           className="icon-btn"
           aria-label="Cambiar fondo del lector"

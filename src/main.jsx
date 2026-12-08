@@ -5,6 +5,7 @@ import React, {
   Suspense,
   createContext,
   useContext,
+  useMemo,
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -15,6 +16,7 @@ import {
   Link,
   useNavigate,
   useLocation,
+  useParams,
 } from "react-router-dom";
 import {
   Menu,
@@ -47,8 +49,11 @@ import {
   CircleUser,
   Sun,
   Moon,
+  Heart,
+  Share2,
 } from "lucide-react";
 import "./styles.css";
+import { supabase, supabaseConfigured } from "./lib/supabase";
 const PdfViewer = lazy(() => import("./PdfViewer"));
 const Context = createContext();
 const topics = [
@@ -70,43 +75,219 @@ function BrandLockup({ className = "" }) {
     </span>
   );
 }
-function useStored(key, initial) {
-  const [v, s] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem(key)) ?? initial;
-    } catch {
-      return initial;
-    }
-  });
-  return [
-    v,
-    (next) =>
-      s((old) => {
-        const value = typeof next === "function" ? next(old) : next;
-        localStorage.setItem(key, JSON.stringify(value));
-        return value;
-      }),
-  ];
-}
 function App() {
-  const [user, setUser] = useStored("iy-user", null),
-    [comments, setComments] = useStored("iy-comments", []),
-    [drafts, setDrafts] = useState([]),
+  const [session, setSession] = useState(null),
+    [profile, setProfile] = useState(null),
+    [role, setRole] = useState("reader"),
+    [magazines, setMagazines] = useState([]),
+    [comments, setComments] = useState([]),
+    [likes, setLikes] = useState([]),
+    [users, setUsers] = useState([]),
+    [loading, setLoading] = useState(true),
+    [backendError, setBackendError] = useState(""),
     [toast, setToast] = useState("");
   function notify(t) {
     setToast(t);
     setTimeout(() => setToast(""), 4500);
   }
+  const user = useMemo(() => {
+    if (!session?.user) return null;
+    return {
+      id: session.user.id,
+      email: session.user.email || "",
+      name:
+        profile?.display_name ||
+        session.user.user_metadata?.display_name ||
+        session.user.email?.split("@")[0] ||
+        "Lector",
+      bio: profile?.bio || "",
+      role,
+    };
+  }, [session, profile, role]);
+  const isAdmin = role === "admin" && Boolean(session?.user);
+
+  useEffect(() => {
+    if (!supabaseConfigured) {
+      setBackendError("Falta configurar Supabase para conectar cuentas y contenido.");
+      setLoading(false);
+      return undefined;
+    }
+    let alive = true;
+    supabase.auth.getSession()
+      .then(({ data, error }) => {
+        if (!alive) return;
+        if (error) setBackendError("No se pudo comprobar la sesión de Supabase.");
+        setSession(data?.session || null);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setBackendError("No se pudo comprobar la sesión de Supabase.");
+        setLoading(false);
+      });
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setProfile(null);
+      setRole("reader");
+      if (!nextSession) {
+        setLikes([]);
+        setUsers([]);
+      }
+    });
+    return () => {
+      alive = false;
+      data.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabaseConfigured || loading) return;
+    let alive = true;
+    async function loadData() {
+      const userId = session?.user?.id;
+      setProfile(null);
+      setRole("reader");
+      setLikes([]);
+      setUsers([]);
+      setMagazines([]);
+      setComments([]);
+      const magazineQuery = supabase
+        .from("magazines")
+        .select("*")
+        .order("published_at", { ascending: false, nullsFirst: false });
+      const commentQuery = supabase
+        .from("comments")
+        .select("*")
+        .order("created_at", { ascending: false });
+      const [magazineResult, commentResult] = await Promise.all([
+        magazineQuery,
+        commentQuery,
+      ]);
+      if (!alive) return;
+      if (magazineResult.error || commentResult.error) {
+        setBackendError(
+          "No se pudo leer Supabase. Comprueba que la migración esté aplicada y la clave configurada.",
+        );
+      } else {
+        setBackendError("");
+        setMagazines(magazineResult.data || []);
+        setComments(commentResult.data || []);
+      }
+      if (!userId) return;
+      const [profileResult, roleResult] = await Promise.all([
+        supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
+        supabase.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
+      ]);
+      if (!alive) return;
+      if (profileResult.error || roleResult.error) {
+        setBackendError(
+          "La sesión existe, pero falta aplicar el esquema de perfiles y roles de Supabase.",
+        );
+        return;
+      }
+      setProfile(profileResult.data);
+      const currentRole = roleResult.data?.role || "reader";
+      setRole(currentRole);
+      const likesResult = await supabase
+        .from("magazine_likes")
+        .select("magazine_id")
+        .eq("user_id", userId);
+      if (!alive) return;
+      if (!likesResult.error)
+        setLikes((likesResult.data || []).map((like) => like.magazine_id));
+      else setBackendError("No se pudieron cargar los me gusta de esta cuenta.");
+      if (currentRole === "admin") {
+        const usersResult = await supabase
+          .from("profiles")
+          .select("id,email,display_name,role,created_at")
+          .order("created_at", { ascending: false });
+        if (alive && !usersResult.error) setUsers(usersResult.data || []);
+        else if (alive) setBackendError("No se pudo cargar el directorio de cuentas.");
+      } else {
+        setUsers([]);
+      }
+    }
+    loadData().catch(() => {
+      if (alive)
+        setBackendError("No se pudo conectar con Supabase. Inténtalo de nuevo más tarde.");
+    });
+    return () => {
+      alive = false;
+    };
+  }, [session, loading]);
+
+  async function refreshContent() {
+    if (!supabaseConfigured) return;
+    const [magazineResult, commentResult] = await Promise.all([
+      supabase
+        .from("magazines")
+        .select("*")
+        .order("published_at", { ascending: false, nullsFirst: false }),
+      supabase.from("comments").select("*").order("created_at", { ascending: false }),
+    ]);
+    if (magazineResult.error || commentResult.error)
+      throw magazineResult.error || commentResult.error;
+    setMagazines(magazineResult.data || []);
+    setComments(commentResult.data || []);
+  }
+
+  async function createComment(body, magazineId = null) {
+    const { error } = await supabase
+      .from("comments")
+      .insert({ body: body.trim(), magazine_id: magazineId });
+    if (error) throw error;
+    await refreshContent();
+  }
+  async function removeComment(id) {
+    const { error } = await supabase.from("comments").delete().eq("id", id);
+    if (error) throw error;
+    await refreshContent();
+  }
+  async function toggleLike(magazineId) {
+    const liked = likes.includes(magazineId);
+    const request = liked
+      ? supabase
+          .from("magazine_likes")
+          .delete()
+          .eq("user_id", user.id)
+          .eq("magazine_id", magazineId)
+      : supabase
+          .from("magazine_likes")
+          .insert({ user_id: user.id, magazine_id: magazineId });
+    const { error } = await request;
+    if (error) throw error;
+    setLikes(liked ? likes.filter((id) => id !== magazineId) : [...likes, magazineId]);
+  }
+  async function updateProfile(displayName, bio) {
+    const { data, error } = await supabase
+      .from("profiles")
+      .update({ display_name: displayName.trim(), bio: bio.trim() })
+      .eq("id", user.id)
+      .select("*")
+      .single();
+    if (error) throw error;
+    setProfile(data);
+  }
   return (
     <Context.Provider
       value={{
         user,
-        setUser,
+        session,
+        profile,
+        role,
+        isAdmin,
+        loading,
+        backendError,
+        magazines,
         comments,
-        setComments,
-        drafts,
-        setDrafts,
+        likes,
+        users,
         notify,
+        refreshContent,
+        createComment,
+        removeComment,
+        toggleLike,
+        updateProfile,
       }}
     >
       <BrowserRouter>
@@ -382,12 +563,57 @@ function Empty({ icon: Icon = BookOpen, title, children, action }) {
     </div>
   );
 }
+function BackendNotice({ message }) {
+  return (
+    <div className="note backend-notice" role="status">
+      <Settings size={20} />
+      <p>{message}</p>
+    </div>
+  );
+}
+function slugify(value) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
 function Catalog() {
-  const [topic, setTopic] = useState(
+  const { magazines, likes, user, toggleLike, notify, backendError } =
+      useContext(Context),
+    [topic, setTopic] = useState(
       new URLSearchParams(window.location.search).get("tema") || "Todas",
     ),
     [query, setQuery] = useState(""),
     [sort, setSort] = useState("recent");
+  const visibleMagazines = magazines
+    .filter((magazine) => topic === "Todas" || magazine.topic === topic)
+    .filter((magazine) =>
+      `${magazine.title} ${magazine.description} ${magazine.topic}`
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    )
+    .sort((a, b) => {
+      if (sort === "title") return a.title.localeCompare(b.title, "es");
+      const dateA = a.published_at || a.created_at;
+      const dateB = b.published_at || b.created_at;
+      return sort === "old"
+        ? new Date(dateA) - new Date(dateB)
+        : new Date(dateB) - new Date(dateA);
+    });
+  async function share(magazine) {
+    const url = `${window.location.origin}/revistas/${magazine.id}`;
+    try {
+      if (navigator.share) await navigator.share({ title: magazine.title, url });
+      else {
+        await navigator.clipboard.writeText(url);
+        notify("Enlace copiado para compartir");
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") notify("No se pudo compartir el enlace");
+    }
+  }
   return (
     <div className="shell inner">
       <PageTitle
@@ -445,49 +671,96 @@ function Catalog() {
             {t}
           </button>
         ))}
-        <span>0 ediciones</span>
+        <span>{visibleMagazines.length} ediciones</span>
       </div>
-      <Empty
-        title={
-          query ? "Aún no hay resultados" : "Las grandes ideas están en camino"
-        }
-      >
-        {query
-          ? `No hay ediciones para “${query}”. La biblioteca todavía no tiene publicaciones.`
-          : "Nuestro equipo está preparando las primeras ediciones. Vuelve pronto para descubrirlas aquí."}
-      </Empty>
-      <div className="note">
-        <Sparkles size={20} />
-        <div>
-          <strong>Un espacio que está por comenzar</strong>
-          <p>
-            Cuando se publique una edición, podrás leerla en línea, guardarla y
-            participar en la conversación.
-          </p>
+      {backendError && <BackendNotice message={backendError} />}
+      {visibleMagazines.length ? (
+        <div className="magazine-grid">
+          {visibleMagazines.map((magazine) => (
+            <article className="panel magazine-card" key={magazine.id}>
+              <Link to={`/revistas/${magazine.id}`} className="magazine-cover">
+                {magazine.cover_url ? (
+                  <img src={magazine.cover_url} alt={`Portada: ${magazine.title}`} />
+                ) : (
+                  <div className="magazine-cover-placeholder">
+                    <BrandLockup />
+                    <span>{magazine.topic}</span>
+                    <strong>{magazine.title}</strong>
+                  </div>
+                )}
+              </Link>
+              <div className="magazine-card-copy">
+                <span className="pill">{magazine.topic}</span>
+                <h2><Link to={`/revistas/${magazine.id}`}>{magazine.title}</Link></h2>
+                <p>{magazine.description || "Una nueva edición de Ingeniería y +."}</p>
+                <div className="magazine-actions">
+                  <Link className="btn primary" to={`/revistas/${magazine.id}`}>
+                    Leer edición <BookOpen size={17} />
+                  </Link>
+                  {user && (
+                    <button
+                      className={`icon-btn ${likes.includes(magazine.id) ? "liked" : ""}`}
+                      aria-label={likes.includes(magazine.id) ? "Quitar me gusta" : "Dar me gusta"}
+                      title={likes.includes(magazine.id) ? "Quitar me gusta" : "Dar me gusta"}
+                      onClick={async () => {
+                        try {
+                          await toggleLike(magazine.id);
+                        } catch {
+                          notify("No se pudo guardar tu me gusta");
+                        }
+                      }}
+                    >
+                      <Heart size={18} fill={likes.includes(magazine.id) ? "currentColor" : "none"} />
+                    </button>
+                  )}
+                  <button className="icon-btn" aria-label="Compartir edición" onClick={() => share(magazine)}>
+                    <Share2 size={18} />
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
         </div>
-      </div>
+      ) : (
+        <Empty
+          title={query ? "Aún no hay resultados" : "Las grandes ideas están en camino"}
+        >
+          {query
+            ? `No hay ediciones para “${query}”.`
+            : "Nuestro equipo editorial todavía no ha publicado una edición. Vuelve pronto para descubrirla aquí."}
+        </Empty>
+      )}
+      {!backendError && !magazines.length && (
+        <div className="note">
+          <Sparkles size={20} />
+          <div>
+            <strong>Un espacio que está por comenzar</strong>
+            <p>Cuando el equipo editorial publique una edición, aparecerá aquí para su lectura en línea.</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 function Community() {
-  const { user, comments, setComments, notify } = useContext(Context),
+  const { user, comments, createComment, removeComment, notify, backendError } = useContext(Context),
     [text, setText] = useState(""),
-    [sort, setSort] = useState("recent");
-  function submit(e) {
+    [sort, setSort] = useState("recent"),
+    [submitting, setSubmitting] = useState(false);
+  const communityComments = comments.filter((comment) => !comment.magazine_id);
+  async function submit(e) {
     e.preventDefault();
-    if (!text.trim()) return;
-    setComments([
-      {
-        id: crypto.randomUUID(),
-        name: user.name,
-        userId: user.id,
-        text: text.trim(),
-        created: new Date().toISOString(),
-      },
-      ...comments,
-    ]);
-    setText("");
-    notify("Conversación guardada en este navegador");
+    if (!text.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      await createComment(text);
+      setText("");
+      notify("Comentario publicado");
+    } catch {
+      notify("No se pudo publicar el comentario");
+    } finally {
+      setSubmitting(false);
+    }
   }
   return (
     <div className="shell inner">
@@ -522,9 +795,9 @@ function Community() {
                 />
                 <div className="composer-bottom">
                   <small>
-                    {text.length}/1500 · Visible solo en este navegador
+                    {text.length}/1500 · Se publicará en la comunidad
                   </small>
-                  <button className="btn primary" disabled={!text.trim()}>
+                  <button className="btn primary" disabled={!text.trim() || submitting}>
                     Publicar comentario
                   </button>
                 </div>
@@ -537,7 +810,7 @@ function Community() {
           </div>
           <div className="section-head compact">
             <h3>
-              Conversaciones <span className="count">{comments.length}</span>
+              Conversaciones <span className="count">{communityComments.length}</span>
             </h3>
             <select
               aria-label="Ordenar comentarios"
@@ -548,38 +821,43 @@ function Community() {
               <option value="old">Más antiguos</option>
             </select>
           </div>
-          {!comments.length ? (
+          {!communityComments.length ? (
             <Empty icon={MessageSquare} title="La conversación empieza contigo">
               Todavía no hay comentarios. Comparte la primera idea y abre un
               nuevo punto de vista.
             </Empty>
           ) : (
-            [...comments]
+            [...communityComments]
               .sort((a, b) =>
                 sort === "recent"
-                  ? b.created.localeCompare(a.created)
-                  : a.created.localeCompare(b.created),
+                  ? b.created_at.localeCompare(a.created_at)
+                  : a.created_at.localeCompare(b.created_at),
               )
               .map((c) => (
                 <article className="panel comment" key={c.id}>
-                  <div className="avatar">{c.name[0].toUpperCase()}</div>
+                  <div className="avatar">{(c.author_name || "L")[0].toUpperCase()}</div>
                   <div>
-                    <strong>{c.name}</strong>
+                    <strong>{c.author_name}</strong>
                     <small>
-                      {new Date(c.created).toLocaleDateString("es-MX", {
+                      {new Date(c.created_at).toLocaleDateString("es-MX", {
                         day: "numeric",
                         month: "long",
                       })}
                     </small>
-                    <p>{c.text}</p>
+                    <p>{c.body}</p>
                   </div>
-                  {user?.id === c.userId && (
+                  {user?.id === c.author_id && (
                     <button
                       className="icon-btn"
                       aria-label="Eliminar mi comentario"
-                      onClick={() =>
-                        setComments(comments.filter((x) => x.id !== c.id))
-                      }
+                      onClick={async () => {
+                        try {
+                          await removeComment(c.id);
+                          notify("Comentario eliminado");
+                        } catch {
+                          notify("No se pudo eliminar el comentario");
+                        }
+                      }}
                     >
                       <Trash2 size={17} />
                     </button>
@@ -601,23 +879,57 @@ function Community() {
             </ul>
           </div>
           <div className="note stacked">
-            <span className="eyebrow">MODO DE DEMOSTRACIÓN</span>
-            <p>
-              Los perfiles y comentarios se guardan únicamente en este
-              navegador. Las cuentas reales llegarán con la conexión del
-              servidor.
-            </p>
+            <span className="eyebrow">CONVERSACIÓN ABIERTA</span>
+            <p>Los comentarios publicados se comparten con la comunidad. Las cuentas autenticadas pueden participar y eliminar sus propios comentarios.</p>
           </div>
+          {backendError && <BackendNotice message={backendError} />}
         </aside>
       </div>
     </div>
   );
 }
 function Login() {
-  const { setUser } = useContext(Context),
+  const { notify, backendError, loading } = useContext(Context),
     nav = useNavigate(),
+    [mode, setMode] = useState("signin"),
     [name, setName] = useState(""),
-    [email, setEmail] = useState("");
+    [email, setEmail] = useState(""),
+    [password, setPassword] = useState(""),
+    [message, setMessage] = useState(""),
+    [busy, setBusy] = useState(false);
+  async function submit(e) {
+    e.preventDefault();
+    if (!supabaseConfigured || busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      if (mode === "signup") {
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { data: { display_name: name.trim() } },
+        });
+        if (error) throw error;
+        if (data.session) nav("/perfil");
+        else setMessage("Cuenta creada. Revisa tu correo para confirmar el registro y después inicia sesión.");
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) throw error;
+        nav("/perfil");
+      }
+    } catch (error) {
+      setMessage(
+        error.message === "Invalid login credentials"
+          ? "El correo o la contraseña no coinciden."
+          : error.message || "No se pudo completar la autenticación.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <div className="shell auth-layout">
       <div>
@@ -637,32 +949,15 @@ function Login() {
       </div>
       <form
         className="panel auth-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setUser({
-            id: crypto.randomUUID(),
-            name: name.trim(),
-            email,
-            bio: "",
-          });
-          nav("/perfil");
-        }}
+        onSubmit={submit}
       >
-        <span className="pill">VISTA PREVIA DE CUENTAS</span>
-        <h2>Entra a la comunidad.</h2>
-        <p>Prueba tu perfil en este dispositivo.</p>
-        <label>
+        <span className="pill">CUENTA DE INGENIERÍA Y +</span>
+        <h2>{mode === "signup" ? "Crea tu cuenta." : "Entra a la comunidad."}</h2>
+        <p>{mode === "signup" ? "Tu cuenta nueva tendrá permisos de lector." : "Accede a tus lecturas y conversaciones."}</p>
+        {mode === "signup" && <label>
           Tu nombre
-          <input
-            required
-            maxLength={60}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            autoComplete="name"
-            placeholder="¿Cómo te llamas?"
-            pattern=".*\S.*"
-          />
-        </label>
+          <input required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="¿Cómo te llamas?" pattern=".*\S.*" />
+        </label>}
         <label>
           Correo electrónico
           <input
@@ -674,21 +969,26 @@ function Login() {
             placeholder="tu@correo.com"
           />
         </label>
-        <button className="btn primary">
-          Crear perfil de demostración <Plus size={18} />
+        <label>
+          Contraseña
+          <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} placeholder="Al menos 8 caracteres" />
+        </label>
+        <button className="btn primary" disabled={!supabaseConfigured || busy || loading}>
+          {busy ? "Conectando…" : mode === "signup" ? "Crear cuenta" : "Iniciar sesión"} <Plus size={18} />
         </button>
-        <div className="form-note">
-          No se crea una cuenta real ni se envía información a un servidor. No
-          uses información sensible. La autenticación se conectará en una
-          próxima etapa.
-        </div>
+        {message && <p className={message.includes("Cuenta creada") ? "form-note" : "error"} role="status">{message}</p>}
+        {backendError && <BackendNotice message={backendError} />}
+        <button type="button" className="text-link auth-switch" onClick={() => { setMode(mode === "signup" ? "signin" : "signup"); setMessage(""); }}>
+          {mode === "signup" ? "¿Ya tienes cuenta? Inicia sesión" : "¿Primera vez? Crea una cuenta"}
+        </button>
       </form>
     </div>
   );
 }
 function Profile() {
-  const { user, setUser, comments, notify } = useContext(Context),
+  const { user, comments, magazines, likes, updateProfile, notify, backendError } = useContext(Context),
     [tab, setTab] = useState("saved"),
+    [saving, setSaving] = useState(false),
     nav = useNavigate();
   if (!user)
     return (
@@ -698,7 +998,7 @@ function Profile() {
           title="Tu espacio te espera"
           action={
             <Link className="btn primary" to="/acceso">
-              Crear perfil de demostración
+              Iniciar sesión o crear cuenta
             </Link>
           }
         >
@@ -721,7 +1021,7 @@ function Profile() {
         <section>
           <div className="filter-row">
             {[
-              ["saved", "Lecturas guardadas"],
+              ["saved", "Mis me gusta"],
               ["comments", "Mis comentarios"],
               ["settings", "Editar perfil"],
             ].map(([id, t]) => (
@@ -735,25 +1035,26 @@ function Profile() {
             ))}
           </div>
           {tab === "saved" && (
-            <Empty
-              icon={Bookmark}
-              title="Tu próxima lectura te espera"
-              action={
-                <Link className="btn light" to="/revistas">
-                  Explorar revistas
-                </Link>
-              }
-            >
-              Las ediciones que guardes aparecerán aquí cuando se publiquen.
-            </Empty>
+            likes.length ? (
+              <div className="magazine-grid">
+                {magazines.filter((magazine) => likes.includes(magazine.id)).map((magazine) => (
+                  <article className="panel magazine-card" key={magazine.id}>
+                    <Link to={`/revistas/${magazine.id}`} className="magazine-cover">
+                      {magazine.cover_url ? <img src={magazine.cover_url} alt={`Portada: ${magazine.title}`} /> : <div className="magazine-cover-placeholder"><BrandLockup /><strong>{magazine.title}</strong></div>}
+                    </Link>
+                    <div className="magazine-card-copy"><h3>{magazine.title}</h3><Link className="text-link" to={`/revistas/${magazine.id}`}>Leer edición <BookOpen size={16} /></Link></div>
+                  </article>
+                ))}
+              </div>
+            ) : <Empty icon={Bookmark} title="Tu próxima lectura te espera" action={<Link className="btn light" to="/revistas">Explorar revistas</Link>}>Pulsa el botón de me gusta en una edición para guardarla en tu espacio.</Empty>
           )}
           {tab === "comments" &&
-            (comments.some((c) => c.userId === user.id) ? (
+            (comments.some((c) => c.author_id === user.id) ? (
               comments
-                .filter((c) => c.userId === user.id)
+                .filter((c) => c.author_id === user.id)
                 .map((c) => (
                   <article key={c.id} className="panel">
-                    <p>{c.text}</p>
+                    <p>{c.body}</p>
                     <Link to="/comunidad" className="text-link">
                       Ver conversación
                     </Link>
@@ -768,15 +1069,18 @@ function Profile() {
           {tab === "settings" && (
             <form
               className="panel profile-form"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
-                setUser({
-                  ...user,
-                  name: f.get("name").trim(),
-                  bio: f.get("bio"),
-                });
-                notify("Perfil actualizado");
+                setSaving(true);
+                try {
+                  await updateProfile(f.get("name"), f.get("bio"));
+                  notify("Perfil actualizado");
+                } catch {
+                  notify("No se pudo guardar el perfil");
+                } finally {
+                  setSaving(false);
+                }
               }}
             >
               <label>
@@ -798,7 +1102,7 @@ function Profile() {
                   placeholder="¿Qué despierta tu curiosidad?"
                 />
               </label>
-              <button className="btn primary">Guardar cambios</button>
+              <button className="btn primary" disabled={saving}>{saving ? "Guardando…" : "Guardar cambios"}</button>
             </form>
           )}
         </section>
@@ -806,12 +1110,12 @@ function Profile() {
           <div className="avatar large">{user.name[0].toUpperCase()}</div>
           <h3>{user.name}</h3>
           <p className="break">{user.email}</p>
-          <span className="pill">PERFIL LOCAL</span>
+          <span className="pill">{user.role === "admin" ? "ADMINISTRADOR" : "LECTOR"}</span>
           <p>{user.bio || "Una mente curiosa, muchas posibilidades."}</p>
           <button
             className="text-link"
-            onClick={() => {
-              setUser(null);
+            onClick={async () => {
+              await supabase.auth.signOut();
               nav("/");
             }}
           >
@@ -819,6 +1123,7 @@ function Profile() {
           </button>
         </aside>
       </div>
+      {backendError && <BackendNotice message={backendError} />}
     </div>
   );
 }
@@ -842,24 +1147,56 @@ function ScrollReset() {
   return null;
 }
 function Reader() {
-  const { drafts } = useContext(Context),
-    draft = drafts.find(
-      (d) =>
-        d.id === new URLSearchParams(window.location.search).get("borrador"),
-    );
+  const { id } = useParams(),
+    { magazines, likes, loading, isAdmin, user, toggleLike, notify, backendError } = useContext(Context),
+    magazine = magazines.find((edition) => edition.id === id),
+    [signedUrl, setSignedUrl] = useState(""),
+    [readError, setReadError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    setSignedUrl("");
+    setReadError("");
+    if (!magazine || (!isAdmin && magazine.status !== "published")) return undefined;
+    supabase.storage
+      .from("magazine-pdfs")
+      .createSignedUrl(magazine.pdf_path, 3600)
+      .then(({ data, error }) => {
+        if (!alive) return;
+        if (error) setReadError("No se pudo generar el acceso seguro a esta edición.");
+        else setSignedUrl(data.signedUrl);
+      })
+      .catch(() => {
+        if (alive) setReadError("No se pudo generar el acceso seguro a esta edición.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [magazine, isAdmin]);
   return (
     <div className="reader">
       <div className="reader-toolbar">
-        <Link to={draft ? "/admin" : "/revistas"} className="text-link">
+        <Link to={isAdmin ? "/admin" : "/revistas"} className="text-link">
           <ChevronLeft size={18} />
-          {draft ? "Estudio editorial" : "Biblioteca"}
+          {isAdmin ? "Estudio editorial" : "Biblioteca"}
         </Link>
-        <span>{draft?.title || "Lector de revistas"}</span>
+        <span>{magazine?.title || "Lector de revistas"}</span>
       </div>
-      {draft ? (
+      {magazine && signedUrl ? (
         <Suspense fallback={<div className="empty">Preparando el lector…</div>}>
-          <PdfViewer draft={draft} />
+          <PdfViewer
+            draft={{ ...magazine, url: signedUrl }}
+            isLiked={likes.includes(magazine.id)}
+            onLike={async () => {
+              if (!user) return notify("Inicia sesión para dar me gusta");
+              try { await toggleLike(magazine.id); } catch { notify("No se pudo guardar tu me gusta"); }
+            }}
+            canLike={Boolean(user)}
+          />
         </Suspense>
+      ) : magazine && readError ? (
+        <div className="shell"><Empty icon={BookOpen} title="No pudimos abrir la edición">{readError}</Empty></div>
+      ) : loading || (magazine && !signedUrl) ? (
+        <div className="shell"><Empty title="Preparando tu lectura">Comprobando el acceso seguro a la revista…</Empty></div>
       ) : (
         <div className="shell">
           <Empty
@@ -871,71 +1208,209 @@ function Reader() {
               </Link>
             }
           >
-            Aún no hay una revista publicada para abrir. Cuando una edición esté
-            disponible, podrás leerla aquí.
+            {backendError || "Esta edición no existe, aún no se ha publicado o no tienes permisos para leerla."}
           </Empty>
         </div>
       )}
+      {magazine && <div className="shell magazine-discussion"><MagazineDiscussion magazineId={magazine.id} /></div>}
     </div>
   );
 }
+function MagazineDiscussion({ magazineId }) {
+  const { user, comments, createComment, removeComment, notify } = useContext(Context);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const discussion = comments.filter((comment) => comment.magazine_id === magazineId);
+  return (
+    <section className="magazine-discussion-panel">
+      <div className="section-head compact"><h2>Conversación sobre esta edición</h2><span className="count">{discussion.length}</span></div>
+      {user ? (
+        <form className="panel composer" onSubmit={async (event) => {
+          event.preventDefault();
+          if (!text.trim() || busy) return;
+          setBusy(true);
+          try { await createComment(text, magazineId); setText(""); notify("Comentario publicado"); }
+          catch { notify("No se pudo publicar el comentario"); }
+          finally { setBusy(false); }
+        }}>
+          <label className="sr-only" htmlFor="magazine-comment">Tu comentario</label>
+          <textarea id="magazine-comment" maxLength={1500} value={text} onChange={(event) => setText(event.target.value)} placeholder="Comparte tu opinión sobre la edición…" required />
+          <div className="composer-bottom"><small>{text.length}/1500</small><button className="btn primary" disabled={!text.trim() || busy}>{busy ? "Publicando…" : "Comentar"}</button></div>
+        </form>
+      ) : <div className="panel note"><p>Inicia sesión para comentar esta edición.</p><Link className="btn primary" to="/acceso">Iniciar sesión</Link></div>}
+      {discussion.length ? discussion.map((comment) => (
+        <article className="panel comment" key={comment.id}>
+          <div className="avatar">{(comment.author_name || "L")[0].toUpperCase()}</div>
+          <div><strong>{comment.author_name}</strong><small>{new Date(comment.created_at).toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" })}{comment.status === "hidden" ? " · Oculto para otros lectores" : ""}</small><p>{comment.body}</p></div>
+          {user?.id === comment.author_id && <button className="icon-btn" aria-label="Eliminar mi comentario" onClick={async () => { try { await removeComment(comment.id); notify("Comentario eliminado"); } catch { notify("No se pudo eliminar el comentario"); } }}><Trash2 size={17} /></button>}
+        </article>
+      )) : <Empty icon={MessageSquare} title="Sé el primero en comentar">Cuéntanos qué te pareció esta edición.</Empty>}
+    </section>
+  );
+}
 function Admin() {
-  const { drafts, setDrafts, comments, setComments, notify } =
-      useContext(Context),
-    [tab, setTab] = useState("overview"),
-    [form, setForm] = useState(false),
-    [file, setFile] = useState(null),
-    [error, setError] = useState("");
-  function add(e) {
+  const {
+    user,
+    isAdmin,
+    loading,
+    magazines,
+    comments,
+    users,
+    refreshContent,
+    removeComment,
+    notify,
+    backendError,
+  } = useContext(Context);
+  const [tab, setTab] = useState("overview");
+  const [form, setForm] = useState(false);
+  const [file, setFile] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function add(e) {
     e.preventDefault();
-    if (!file) {
-      setError("Selecciona un archivo PDF.");
-      return;
+    if (!file) return setError("Selecciona un archivo PDF.");
+    if (file.type !== "application/pdf") return setError("Solo se admiten archivos PDF.");
+    if (file.size > 50 * 1024 * 1024) return setError("El PDF debe pesar menos de 50 MB.");
+    const formElement = e.currentTarget;
+    const data = new FormData(formElement);
+    const title = String(data.get("title") || "").trim();
+    const status = String(data.get("status") || "draft");
+    const path = user.id + "/" + crypto.randomUUID() + "-" + file.name.replace(/[^A-Za-z0-9._-]/g, "-");
+    setBusy(true);
+    setError("");
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from("magazine-pdfs")
+        .upload(path, file, { contentType: "application/pdf", upsert: false });
+      if (uploadError) throw uploadError;
+      const { error: insertError } = await supabase.from("magazines").insert({
+        title,
+        slug: slugify(title) + "-" + crypto.randomUUID().slice(0, 8),
+        description: String(data.get("description") || "").trim(),
+        topic: String(data.get("topic") || "Ciencia"),
+        issue_number: data.get("issue_number") ? Number(data.get("issue_number")) : null,
+        cover_url: String(data.get("cover_url") || "").trim() || null,
+        pdf_path: path,
+        status,
+        created_by: user.id,
+        published_at: status === "published" ? new Date().toISOString() : null,
+      });
+      if (insertError) {
+        await supabase.storage.from("magazine-pdfs").remove([path]);
+        throw insertError;
+      }
+      await refreshContent();
+      formElement.reset();
+      setForm(false);
+      setFile(null);
+      notify("Edición guardada en Supabase");
+    } catch (submitError) {
+      setError(submitError.message || "No se pudo guardar la edición.");
+    } finally {
+      setBusy(false);
     }
-    if (file.type !== "application/pdf") {
-      setError("Solo se admiten archivos PDF.");
-      return;
-    }
-    if (file.size > 50 * 1024 * 1024) {
-      setError("El PDF debe pesar menos de 50 MB.");
-      return;
-    }
-    const f = new FormData(e.currentTarget);
-    setDrafts([
-      ...drafts,
-      {
-        id: crypto.randomUUID(),
-        title: f.get("title").trim(),
-        description: f.get("description"),
-        topic: f.get("topic"),
-        url: URL.createObjectURL(file),
-      },
-    ]);
-    setForm(false);
-    setFile(null);
-    notify("Borrador creado para esta sesión. No está publicado.");
   }
+
+  async function saveMagazine(e, magazine) {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const title = String(data.get("title") || "").trim();
+    const status = String(data.get("status"));
+    setBusy(true);
+    setError("");
+    try {
+      const { error: updateError } = await supabase
+        .from("magazines")
+        .update({
+          title,
+          slug: slugify(title) + "-" + magazine.id.slice(0, 8),
+          description: String(data.get("description") || "").trim(),
+          topic: String(data.get("topic")),
+          issue_number: data.get("issue_number") ? Number(data.get("issue_number")) : null,
+          cover_url: String(data.get("cover_url") || "").trim() || null,
+          status,
+          published_at: status === "published"
+            ? magazine.published_at || new Date().toISOString()
+            : null,
+        })
+        .eq("id", magazine.id);
+      if (updateError) throw updateError;
+      await refreshContent();
+      setEditing(null);
+      notify("Edición actualizada");
+    } catch (updateError) {
+      setError(updateError.message || "No se pudo actualizar la edición.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteMagazine(magazine) {
+    if (!window.confirm("¿Eliminar la edición “" + magazine.title + "”?")) return;
+    setBusy(true);
+    try {
+      const { error: deleteError } = await supabase
+        .from("magazines")
+        .delete()
+        .eq("id", magazine.id);
+      if (deleteError) throw deleteError;
+      const { error: storageError } = await supabase.storage
+        .from("magazine-pdfs")
+        .remove([magazine.pdf_path]);
+      await refreshContent();
+      notify(storageError ? "Edición eliminada; el archivo requiere limpieza en Storage" : "Edición eliminada");
+    } catch (deleteError) {
+      notify(deleteError.message || "No se pudo eliminar la edición");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function moderate(comment) {
+    const { error: updateError } = await supabase
+      .from("comments")
+      .update({ status: comment.status === "visible" ? "hidden" : "visible" })
+      .eq("id", comment.id);
+    if (updateError) return notify("No se pudo cambiar la visibilidad del comentario");
+    await refreshContent();
+    notify(comment.status === "visible" ? "Comentario ocultado" : "Comentario visible");
+  }
+
+  if (loading) {
+    return <div className="shell inner"><Empty title="Comprobando permisos">Consultando sesión y rol de Supabase…</Empty></div>;
+  }
+  if (!user) {
+    return (
+      <div className="shell inner">
+        <Empty icon={Settings} title="Acceso editorial" action={<Link className="btn primary" to="/acceso">Iniciar sesión</Link>}>
+          El panel está protegido. Solo las cuentas con rol administrador pueden gestionar publicaciones.
+        </Empty>
+        {backendError && <BackendNotice message={backendError} />}
+      </div>
+    );
+  }
+  if (!isAdmin) {
+    return (
+      <div className="shell inner">
+        <Empty icon={Settings} title="No tienes permisos de administración">
+          Tu cuenta tiene rol de lector. Un administrador del proyecto debe asignar el rol desde Supabase.
+        </Empty>
+        {backendError && <BackendNotice message={backendError} />}
+      </div>
+    );
+  }
+
   return (
     <div className="shell inner">
       <div className="admin-heading">
         <PageTitle
           label="ESTUDIO EDITORIAL"
-          title={
-            <>
-              Detrás de las <em>ideas.</em>
-            </>
-          }
-          description="Prepara ediciones y explora las herramientas de administración."
+          title={<>Detrás de las <em>ideas.</em></>}
+          description="Gestiona ediciones, comentarios y cuentas de la revista."
         />
-        <span className="pill">DEMOSTRACIÓN PÚBLICA</span>
-      </div>
-      <div className="note">
-        <Settings size={21} />
-        <p>
-          Panel de vista previa sin permisos reales. Los PDF solo se abren en tu
-          dispositivo durante esta sesión; no se suben ni se publican. La
-          gestión real de administradores se habilitará con el servidor.
-        </p>
+        <span className="pill">ADMIN · {user.email}</span>
       </div>
       <div className="admin-layout">
         <aside className="admin-nav">
@@ -944,57 +1419,31 @@ function Admin() {
             ["editions", BookOpen, "Ediciones"],
             ["comments", MessageSquare, "Comentarios"],
             ["users", Users, "Usuarios"],
-          ].map(([id, Icon, t]) => (
-            <button
-              key={id}
-              className={tab === id ? "active" : ""}
-              onClick={() => {
-                setTab(id);
-                setForm(false);
-              }}
-            >
-              <Icon size={19} />
-              {t}
+          ].map(([id, Icon, title]) => (
+            <button key={id} className={tab === id ? "active" : ""} onClick={() => { setTab(id); setForm(false); }}>
+              <Icon size={19} />{title}
             </button>
           ))}
-          <Link to="/">
-            Ver sitio <Globe size={18} />
-          </Link>
+          <Link to="/">Ver sitio <Globe size={18} /></Link>
         </aside>
         <section>
           {tab === "overview" && (
             <>
               <div className="stats">
                 {[
-                  ["Ediciones publicadas", 0],
-                  ["Borradores locales", drafts.length],
-                  ["Comentarios locales", comments.length],
-                ].map(([t, n]) => (
-                  <div className="panel" key={t}>
-                    <span>{t}</span>
-                    <strong>{n.toString().padStart(2, "0")}</strong>
-                  </div>
+                  ["Ediciones publicadas", magazines.filter((magazine) => magazine.status === "published").length],
+                  ["Borradores", magazines.filter((magazine) => magazine.status === "draft").length],
+                  ["Comentarios", comments.length],
+                ].map(([title, count]) => (
+                  <div className="panel" key={title}><span>{title}</span><strong>{count.toString().padStart(2, "0")}</strong></div>
                 ))}
               </div>
               <div className="panel welcome-admin">
                 <Sparkles size={28} />
-                <h2>
-                  El próximo capítulo
-                  <br />
-                  empieza aquí.
-                </h2>
-                <p>
-                  Prepara tu primera edición y comprueba cómo se verá en el
-                  lector antes de conectar la publicación.
-                </p>
-                <button
-                  className="btn primary"
-                  onClick={() => {
-                    setTab("editions");
-                    setForm(true);
-                  }}
-                >
-                  Preparar un borrador <Plus size={18} />
+                <h2>El próximo capítulo<br />empieza aquí.</h2>
+                <p>Sube una edición, revisa sus detalles y decide cuándo estará disponible para lectores.</p>
+                <button className="btn primary" onClick={() => { setTab("editions"); setForm(true); }}>
+                  Crear edición <Plus size={18} />
                 </button>
               </div>
             </>
@@ -1003,218 +1452,115 @@ function Admin() {
             <>
               <div className="section-head compact">
                 <h3>Ediciones</h3>
-                <button
-                  className="btn primary"
-                  onClick={() => {
-                    setForm(!form);
-                    setError("");
-                  }}
-                >
-                  {form ? "Cerrar formulario" : "Nuevo borrador"}
-                  {form ? <X size={17} /> : <Plus size={17} />}
+                <button className="btn primary" onClick={() => { setForm(!form); setError(""); }}>
+                  {form ? "Cerrar formulario" : "Nueva edición"}{form ? <X size={17} /> : <Plus size={17} />}
                 </button>
               </div>
               {form && (
                 <form onSubmit={add} className="panel profile-form">
-                  <h3>Preparar una edición</h3>
-                  <label>
-                    Título
-                    <input
-                      name="title"
-                      required
-                      pattern=".*\S.*"
-                      maxLength={160}
-                      placeholder="Título de la edición"
-                    />
-                  </label>
-                  <label>
-                    Descripción
-                    <textarea
-                      name="description"
-                      maxLength={1000}
-                      placeholder="¿Qué encontrará el lector?"
-                    />
-                  </label>
-                  <label>
-                    Tema
-                    <select name="topic">
-                      {topics.map(([t]) => (
-                        <option key={t}>{t}</option>
-                      ))}
-                    </select>
-                  </label>
+                  <h3>Crear una edición</h3>
+                  <label>Título<input name="title" required pattern=".*\S.*" maxLength={160} placeholder="Título de la edición" /></label>
+                  <label>Descripción<textarea name="description" maxLength={1000} placeholder="¿Qué encontrará el lector?" /></label>
+                  <label>Tema<select name="topic">{topics.map(([title]) => <option key={title}>{title}</option>)}</select></label>
+                  <label>Número de edición (opcional)<input name="issue_number" type="number" min="1" /></label>
+                  <label>URL de portada (opcional)<input name="cover_url" type="url" placeholder="https://…" /></label>
+                  <label>Estado<select name="status"><option value="draft">Guardar como borrador</option><option value="published">Publicar ahora</option></select></label>
                   <label className="upload-zone">
                     <UploadCloud size={30} />
-                    <strong>
-                      {file ? file.name : "Selecciona el PDF de la revista"}
-                    </strong>
-                    <small>PDF · Máximo 50 MB · Solo vista previa local</small>
-                    <input
-                      aria-label="Archivo PDF"
-                      type="file"
-                      accept="application/pdf,.pdf"
-                      onChange={(e) => {
-                        setFile(e.target.files[0] || null);
-                        setError("");
-                      }}
-                    />
+                    <strong>{file ? file.name : "Selecciona el PDF de la revista"}</strong>
+                    <small>PDF privado · Máximo 50 MB</small>
+                    <input aria-label="Archivo PDF" type="file" accept="application/pdf,.pdf" onChange={(event) => { setFile(event.target.files[0] || null); setError(""); }} />
                   </label>
-                  {error && (
-                    <p role="alert" className="error">
-                      {error}
-                    </p>
-                  )}
-                  <button className="btn primary">
-                    Guardar borrador local
-                  </button>
+                  {error && <p role="alert" className="error">{error}</p>}
+                  <button className="btn primary" disabled={busy}>{busy ? "Subiendo…" : "Guardar edición"}</button>
                 </form>
               )}
-              {!drafts.length && !form ? (
-                <Empty icon={FileText} title="Un lienzo en blanco">
-                  Todavía no hay ediciones. Prepara un borrador para probar el
-                  lector en línea.
-                </Empty>
-              ) : (
-                drafts.map((d) => (
-                  <div className="panel draft" key={d.id}>
-                    <div className="draft-icon">
-                      <FileText size={26} />
-                    </div>
-                    <div>
-                      <h3>{d.title}</h3>
-                      <small>{d.topic} · Borrador de esta sesión</small>
-                      <p>{d.description}</p>
-                    </div>
-                    <Link className="btn light" to={"/lector?borrador=" + d.id}>
-                      Vista previa
-                    </Link>
-                    <button
-                      className="icon-btn"
-                      aria-label={"Eliminar " + d.title}
-                      onClick={() => {
-                        URL.revokeObjectURL(d.url);
-                        setDrafts(drafts.filter((x) => x.id !== d.id));
-                      }}
-                    >
-                      <Trash2 size={18} />
-                    </button>
+              {!magazines.length && !form ? (
+                <Empty icon={FileText} title="Un lienzo en blanco">Todavía no hay ediciones en la base de datos. Crea la primera desde este panel.</Empty>
+              ) : magazines.map((magazine) => editing === magazine.id ? (
+                <form className="panel profile-form magazine-edit-form" key={magazine.id} onSubmit={(event) => saveMagazine(event, magazine)}>
+                  <h3>Editar edición</h3>
+                  <label>Título<input name="title" required maxLength={160} defaultValue={magazine.title} /></label>
+                  <label>Descripción<textarea name="description" maxLength={1000} defaultValue={magazine.description} /></label>
+                  <label>Tema<select name="topic" defaultValue={magazine.topic}>{topics.map(([title]) => <option key={title}>{title}</option>)}</select></label>
+                  <label>Número de edición<input name="issue_number" type="number" min="1" defaultValue={magazine.issue_number || ""} /></label>
+                  <label>URL de portada<input name="cover_url" type="url" defaultValue={magazine.cover_url || ""} /></label>
+                  <label>Estado<select name="status" defaultValue={magazine.status}><option value="draft">Borrador</option><option value="published">Publicada</option></select></label>
+                  {error && <p role="alert" className="error">{error}</p>}
+                  <div className="magazine-actions">
+                    <button className="btn primary" disabled={busy}>Guardar cambios</button>
+                    <button type="button" className="btn light" onClick={() => setEditing(null)}>Cancelar</button>
                   </div>
-                ))
-              )}
+                </form>
+              ) : (
+                <div className="panel draft" key={magazine.id}>
+                  <div className="draft-icon"><FileText size={26} /></div>
+                  <div>
+                    <h3>{magazine.title}</h3>
+                    <small>{magazine.topic} · {magazine.status === "published" ? "Publicada" : "Borrador"}</small>
+                    <p>{magazine.description}</p>
+                  </div>
+                  <Link className="btn light" to={"/revistas/" + magazine.id}>{magazine.status === "published" ? "Abrir lector" : "Vista previa"}</Link>
+                  <button className="icon-btn" aria-label={"Editar " + magazine.title} onClick={() => { setEditing(magazine.id); setError(""); }}><Settings size={18} /></button>
+                  <button className="icon-btn" aria-label={"Eliminar " + magazine.title} disabled={busy} onClick={() => deleteMagazine(magazine)}><Trash2 size={18} /></button>
+                </div>
+              ))}
             </>
           )}
           {tab === "comments" && (
             <>
-              <h3>Moderación de comentarios locales</h3>
+              <h3>Moderación de comentarios</h3>
               {!comments.length ? (
-                <Empty icon={MessageSquare} title="Todo está en calma">
-                  Aquí aparecerán los comentarios de demostración de este
-                  navegador.
-                </Empty>
-              ) : (
-                comments.map((c) => (
-                  <div key={c.id} className="panel comment">
-                    <div>
-                      <strong>{c.name}</strong>
-                      <p>{c.text}</p>
-                    </div>
-                    <button
-                      className="icon-btn"
-                      aria-label="Eliminar comentario local"
-                      onClick={() => {
-                        setComments(comments.filter((x) => x.id !== c.id));
-                        notify("Comentario local eliminado");
-                      }}
-                    >
-                      <Trash2 size={18} />
-                    </button>
-                  </div>
-                ))
-              )}
+                <Empty icon={MessageSquare} title="Todo está en calma">Los comentarios publicados en la comunidad aparecerán aquí.</Empty>
+              ) : comments.map((comment) => (
+                <div key={comment.id} className="panel comment">
+                  <div><strong>{comment.author_name}</strong><p>{comment.body}</p><small>{comment.status === "visible" ? "Visible" : "Oculto"}</small></div>
+                  <button className="btn light" onClick={() => moderate(comment)}>{comment.status === "visible" ? "Ocultar" : "Mostrar"}</button>
+                  <button className="icon-btn" aria-label="Eliminar comentario" onClick={async () => { try { await removeComment(comment.id); notify("Comentario eliminado"); } catch { notify("No se pudo eliminar el comentario"); } }}><Trash2 size={18} /></button>
+                </div>
+              ))}
             </>
           )}
-          {tab === "users" && <UserManagement />}
+          {tab === "users" && <UserManagement users={users} />}
         </section>
       </div>
     </div>
   );
 }
-function UserManagement() {
-  const { user } = useContext(Context),
-    [query, setQuery] = useState("");
-  const matches =
-    user &&
-    [user.name, user.email].some((v) =>
-      v.toLowerCase().includes(query.toLowerCase()),
-    );
+
+function UserManagement({ users }) {
+  const [query, setQuery] = useState("");
+  const matches = users.filter((entry) => (entry.display_name + " " + entry.email).toLowerCase().includes(query.toLowerCase()));
   return (
     <>
       <h3>Gestión de usuarios</h3>
-      <p className="admin-description">
-        Explora la vista de usuarios con el perfil local de este navegador.
-      </p>
+      <p className="admin-description">Cuentas registradas en Supabase y sus roles asignados.</p>
       <label className="search user-search">
         <Search size={19} />
-        <input
-          aria-label="Buscar usuarios"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar por nombre o correo…"
-        />
+        <input aria-label="Buscar usuarios" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por nombre o correo…" />
       </label>
-      {matches ? (
+      {matches.length ? (
         <div className="user-table-wrap">
           <table className="user-table">
-            <thead>
-              <tr>
-                <th>Usuario</th>
-                <th>Rol</th>
-                <th>Estado</th>
+            <thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th></tr></thead>
+            <tbody>{matches.map((entry) => (
+              <tr key={entry.id}>
+                <td><div className="user-cell"><span className="avatar">{(entry.display_name || "L")[0].toUpperCase()}</span><div><strong>{entry.display_name}</strong><small>{entry.email}</small></div></div></td>
+                <td>{entry.role === "admin" ? "Administrador" : "Lector"}</td>
+                <td><span className="pill">CUENTA REAL</span></td>
               </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>
-                  <div className="user-cell">
-                    <span className="avatar">{user.name[0].toUpperCase()}</span>
-                    <div>
-                      <strong>{user.name}</strong>
-                      <small>{user.email}</small>
-                    </div>
-                  </div>
-                </td>
-                <td>Lector</td>
-                <td>
-                  <span className="pill">PERFIL LOCAL</span>
-                </td>
-              </tr>
-            </tbody>
+            ))}</tbody>
           </table>
         </div>
       ) : (
-        <Empty
-          icon={Users}
-          title={
-            query ? "Sin coincidencias" : "Las personas hacen la comunidad"
-          }
-        >
-          {query
-            ? "No se encontró un perfil local para esta búsqueda."
-            : "Los perfiles aparecerán aquí cuando crees uno de demostración en este navegador."}
+        <Empty icon={Users} title={query ? "Sin coincidencias" : "Las personas hacen la comunidad"}>
+          {query ? "No se encontraron cuentas con esa búsqueda." : "Las cuentas registradas aparecerán aquí."}
         </Empty>
       )}
-      <div className="note">
-        <Settings size={20} />
-        <p>
-          Los usuarios reales, la asignación de administradores y los permisos
-          se habilitarán al conectar la autenticación y la base de datos. Un
-          perfil local no concede acceso administrativo.
-        </p>
-      </div>
+      <div className="note"><Settings size={20} /><p>El cambio de rol se realiza en Supabase con privilegios de proyecto. Las cuentas no pueden asignarse privilegios desde el navegador.</p></div>
     </>
   );
-}
-function About() {
+}function About() {
   return (
     <div className="shell inner about">
       <PageTitle
@@ -1297,6 +1643,7 @@ function NotFound() {
   );
 }
 function Footer() {
+  const { user, isAdmin } = useContext(Context);
   return (
     <footer className="shell">
       <div className="footer-top">
@@ -1318,9 +1665,9 @@ function Footer() {
         </div>
         <div>
           <span className="eyebrow">TU ESPACIO</span>
-          <Link to="/perfil">Mi perfil</Link>
+          <Link to={user ? "/perfil" : "/acceso"}>{user ? "Mi perfil" : "Iniciar sesión"}</Link>
           <Link to="/lector">Lector en línea</Link>
-          <Link to="/admin">Estudio editorial · demo</Link>
+          {isAdmin && <Link to="/admin">Estudio editorial</Link>}
         </div>
         <div className="footer-statement">
           La curiosidad

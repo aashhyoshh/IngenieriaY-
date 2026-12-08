@@ -1889,6 +1889,105 @@ label:not(.search):not(.upload-zone) {
 .user-table td {
   padding: 23px 20px;
 }
+
+/* Live Supabase publication cards and connection states */
+.magazine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 1.25rem;
+  margin: 2rem 0;
+}
+.magazine-card {
+  overflow: hidden;
+  padding: 0;
+}
+.magazine-cover {
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 4 / 5;
+  background: #012a4a;
+}
+.magazine-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 350ms ease;
+}
+.magazine-cover:hover img {
+  transform: scale(1.035);
+}
+.magazine-cover-placeholder {
+  display: flex;
+  height: 100%;
+  padding: 1.5rem;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #eaf6ff;
+  background: radial-gradient(circle at 75% 25%, #0466c8, transparent 42%), linear-gradient(145deg, #001233, #012a4a);
+}
+.magazine-cover-placeholder > span {
+  color: #a9d6e5;
+  font-size: .75rem;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+.magazine-cover-placeholder strong {
+  max-width: 14ch;
+  font-family: var(--serif, Georgia, serif);
+  font-size: clamp(1.6rem, 3vw, 2.5rem);
+  line-height: 1.05;
+}
+.magazine-card-copy {
+  display: grid;
+  gap: .85rem;
+  padding: 1.25rem;
+}
+.magazine-card-copy h2,
+.magazine-card-copy h3 {
+  margin: 0;
+}
+.magazine-card-copy h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+.magazine-card-copy p {
+  margin: 0;
+  color: var(--muted, #a9d6e5);
+}
+.magazine-actions {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+}
+.magazine-actions .btn {
+  margin-right: auto;
+}
+.icon-btn.liked,
+.icon-btn.liked:hover {
+  color: #89c2d9;
+}
+.backend-notice {
+  align-items: flex-start;
+  margin: 1.25rem 0;
+  color: #f2d69b;
+}
+.backend-notice p {
+  margin: 0;
+}
+.auth-switch {
+  justify-self: start;
+}
+.magazine-discussion {
+  padding-top: 3rem;
+  padding-bottom: 4rem;
+}
+.magazine-discussion-panel > .comment {
+  margin-top: .75rem;
+}
+.magazine-edit-form {
+  margin: 1rem 0;
+}
 .user-cell {
   display: flex;
   align-items: center;
